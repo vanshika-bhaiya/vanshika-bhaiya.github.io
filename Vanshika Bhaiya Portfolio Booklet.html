@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>vanshika-bhaiya | Portfolio</title>
+
+  <!-- Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500&display=swap" rel="stylesheet" />
+
+  <!-- PDF.js via CDN -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+
+  <!-- StPageFlip (page-flip) via CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/page-flip@2.0.7/dist/js/page-flip.browser.min.js"></script>
+
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #111111;
+      color: #e5e5e5;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    /* Full-viewport centered stage */
+    #stage {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px 20px 72px 20px;
+      overflow: hidden;
+    }
+
+    /* Flipbook container with realistic drop shadow */
+    #book-wrapper {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      opacity: 0;
+      transition: opacity 0.5s ease;
+    }
+
+    #book-wrapper.ready {
+      opacity: 1;
+    }
+
+    #flipbook {
+      filter: drop-shadow(0 24px 48px rgba(0, 0, 0, 0.75)) drop-shadow(0 6px 16px rgba(0, 0, 0, 0.55));
+    }
+
+    /* Individual page styling - preserve exact canvas fit without cropping */
+    .page-item {
+      background-color: #0d0d0d;
+      overflow: hidden;
+      margin: 0;
+      padding: 0;
+    }
+
+    .page-item canvas {
+      display: block;
+      width: 100% !important;
+      height: 100% !important;
+      object-fit: contain;
+      user-select: none;
+      -webkit-user-drag: none;
+    }
+
+    /* Discreet floating bottom navigation bar */
+    #nav-bar {
+      position: fixed;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      background: rgba(24, 24, 24, 0.78);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      border-radius: 9999px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+      z-index: 50;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.4s ease;
+    }
+
+    #nav-bar.visible {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .nav-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 34px;
+      height: 34px;
+      border-radius: 9999px;
+      border: none;
+      background: transparent;
+      color: #d4d4d4;
+      cursor: pointer;
+      transition: background-color 0.2s ease, color 0.2s ease, opacity 0.2s ease;
+    }
+
+    .nav-btn:hover:not(:disabled) {
+      background-color: rgba(255, 255, 255, 0.12);
+      color: #ffffff;
+    }
+
+    .nav-btn:disabled {
+      opacity: 0.3;
+      cursor: default;
+    }
+
+    #page-indicator {
+      font-size: 12px;
+      font-weight: 400;
+      letter-spacing: 0.04em;
+      color: #d4d4d4;
+      min-width: 72px;
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+      user-select: none;
+    }
+
+    .nav-divider {
+      width: 1px;
+      height: 16px;
+      background: rgba(255, 255, 255, 0.12);
+      margin: 0 2px;
+    }
+
+    /* Minimal spinner */
+    .spinner {
+      width: 24px;
+      height: 24px;
+      border: 2px solid rgba(255, 255, 255, 0.15);
+      border-top-color: #e5e5e5;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    /* Dropzone highlight state */
+    #dropzone.dragover {
+      border-color: rgba(255, 255, 255, 0.55);
+      background-color: rgba(255, 255, 255, 0.06);
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Main full-viewport stage -->
+  <main id="stage">
+    <!-- Loading state -->
+    <div id="loader" class="flex flex-col items-center gap-4 text-neutral-400">
+      <div class="spinner"></div>
+      <p id="loader-text" class="text-xs tracking-wider uppercase font-light">Loading booklet...</p>
+      <div class="w-44 h-[2px] bg-neutral-800 rounded-full overflow-hidden">
+        <div id="loader-progress" class="h-full bg-neutral-300 transition-all duration-200" style="width: 0%;"></div>
+      </div>
+    </div>
+
+    <!-- Fallback file picker / dropzone (shown only if relative PDF is not found) -->
+    <div id="fallback-ui" class="hidden flex-col items-center justify-center text-center px-6">
+      <label
+        id="dropzone"
+        for="pdf-file-input"
+        class="flex flex-col items-center gap-4 p-8 sm:p-10 rounded-2xl border border-dashed border-neutral-700 bg-neutral-900/60 hover:bg-neutral-900/90 hover:border-neutral-500 transition-all cursor-pointer max-w-sm w-full"
+      >
+        <svg class="w-7 h-7 text-neutral-400" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 16.5V9.75m0 0l3 3m-3-3l-3 3M6.75 19.5a4.5 4.5 0 01-1.41-8.775 5.25 5.25 0 0110.233-2.33 3 3 0 013.758 3.848A3.752 3.752 0 0118 19.5H6.75z" />
+        </svg>
+        <div class="space-y-1">
+          <p class="text-sm font-normal text-neutral-200">Select PDF Booklet</p>
+          <p class="text-xs text-neutral-500 leading-relaxed">
+            Could not auto-load <span class="text-neutral-400">Vanshika_Bhaiya_Portfolio_Rasterized.pdf</span>.<br />
+            Click or drop the PDF here to preview.
+          </p>
+        </div>
+        <input id="pdf-file-input" type="file" accept="application/pdf" class="hidden" />
+      </label>
+    </div>
+
+    <!-- Flipbook wrapper -->
+    <div id="book-wrapper">
+      <div id="flipbook"></div>
+    </div>
+  </main>
+
+  <!-- Discreet floating bottom navigation bar -->
+  <nav id="nav-bar" aria-label="Booklet navigation">
+    <button id="btn-prev" class="nav-btn" aria-label="Previous page" title="Previous page (Left Arrow)">
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 19.5L8.25 12l7.5-7.5" />
+      </svg>
+    </button>
+
+    <span id="page-indicator">1 / 22</span>
+
+    <button id="btn-next" class="nav-btn" aria-label="Next page" title="Next page (Right Arrow)">
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M8.25 4.5l7.5 7.5-7.5 7.5" />
+      </svg>
+    </button>
+
+    <div class="nav-divider"></div>
+
+    <button id="btn-fullscreen" class="nav-btn" aria-label="Toggle fullscreen" title="Fullscreen">
+      <svg id="icon-fs-enter" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15" />
+      </svg>
+      <svg id="icon-fs-exit" class="w-4 h-4 hidden" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M9 9V4.5M9 9H4.5M9 9L3.75 3.75M9 15v4.5M9 15H4.5M9 15l-5.25 5.25M15 9h4.5M15 9V4.5M15 9l5.25-5.25M15 15h4.5M15 15v4.5m0-4.5l5.25 5.25" />
+      </svg>
+    </button>
+  </nav>
+
+  <script>
+    // Configure PDF.js worker via CDN
+    pdfjsLib.GlobalWorkerOptions.workerSrc =
+      'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+    const DEFAULT_PDF_PATH = './Vanshika_Bhaiya_Portfolio_Rasterized.pdf';
+
+    // DOM Elements
+    const stageEl = document.getElementById('stage');
+    const loaderEl = document.getElementById('loader');
+    const loaderTextEl = document.getElementById('loader-text');
+    const loaderProgressEl = document.getElementById('loader-progress');
+    const fallbackUI = document.getElementById('fallback-ui');
+    const dropzone = document.getElementById('dropzone');
+    const fileInput = document.getElementById('pdf-file-input');
+    const bookWrapper = document.getElementById('book-wrapper');
+    const flipbookEl = document.getElementById('flipbook');
+    const navBar = document.getElementById('nav-bar');
+    const btnPrev = document.getElementById('btn-prev');
+    const btnNext = document.getElementById('btn-next');
+    const pageIndicator = document.getElementById('page-indicator');
+    const btnFullscreen = document.getElementById('btn-fullscreen');
+    const iconFsEnter = document.getElementById('icon-fs-enter');
+    const iconFsExit = document.getElementById('icon-fs-exit');
+
+    let pageFlip = null;
+    let totalPages = 0;
+    let naturalWidth = 0;
+    let naturalHeight = 0;
+
+    /**
+     * Calculate the optimal display dimensions for a single page so the
+     * open two-page spread (or closed cover) fits cleanly inside the viewport
+     * while preserving the exact natural aspect ratio of the PDF.
+     */
+    function calculateBookDimensions() {
+      const paddingX = 40;
+      const paddingY = 96; // Reserve room for floating bottom nav bar
+      const availW = Math.max(240, window.innerWidth - paddingX);
+      const availH = Math.max(200, window.innerHeight - paddingY);
+
+      const pageRatio = naturalWidth / naturalHeight;
+      const isNarrowViewport = window.innerWidth < 700;
+
+      // On wide screens fit a 2-page spread; on narrow screens fit 1 page
+      const spreadWidthFactor = isNarrowViewport ? 1 : 2;
+      let pageHeight = availH;
+      let pageWidth = pageHeight * pageRatio;
+
+      if (pageWidth * spreadWidthFactor > availW) {
+        pageWidth = availW / spreadWidthFactor;
+        pageHeight = pageWidth / pageRatio;
+      }
+
+      return {
+        width: Math.floor(pageWidth),
+        height: Math.floor(pageHeight),
+        usePortrait: isNarrowViewport
+      };
+    }
+
+    /**
+     * Update the floating page indicator and button disabled states.
+     * Displays single page for front cover (1) and back cover (totalPages),
+     * and spread range (e.g., "2–3 / 22") for interior spreads.
+     */
+    function updateIndicator(pageIndex) {
+      if (!pageFlip || totalPages === 0) return;
+
+      const current = pageIndex + 1; // 1-based index
+      const orientation = pageFlip.getOrientation();
+
+      if (orientation === 'portrait' || current === 1 || current === totalPages) {
+        pageIndicator.textContent = `${current} / ${totalPages}`;
+      } else {
+        // In landscape with showCover: true, interior spreads are (2,3), (4,5), ..., (20,21)
+        const leftPage = current % 2 === 0 ? current : current - 1;
+        const rightPage = Math.min(leftPage + 1, totalPages);
+        if (leftPage === rightPage) {
+          pageIndicator.textContent = `${leftPage} / ${totalPages}`;
+        } else {
+          pageIndicator.textContent = `${leftPage}–${rightPage} / ${totalPages}`;
+        }
+      }
+
+      btnPrev.disabled = current <= 1;
+      btnNext.disabled = current >= totalPages;
+    }
+
+    /**
+     * Render all PDF pages onto high-DPI canvases and initialize StPageFlip.
+     * @param {string|ArrayBuffer|Uint8Array} source
+     */
+    async function loadAndRenderPDF(source) {
+      try {
+        fallbackUI.classList.add('hidden');
+        fallbackUI.classList.remove('flex');
+        loaderEl.classList.remove('hidden');
+        loaderEl.classList.add('flex');
+        bookWrapper.classList.remove('ready');
+        navBar.classList.remove('visible');
+
+        if (pageFlip) {
+          pageFlip.destroy();
+          pageFlip = null;
+        }
+        flipbookEl.innerHTML = '';
+
+        const loadingTask = pdfjsLib.getDocument(source);
+        const pdfDoc = await loadingTask.promise;
+        totalPages = pdfDoc.numPages;
+
+        // Read Page 1 natural dimensions to preserve exact proportion & aspect ratio
+        const firstPage = await pdfDoc.getPage(1);
+        const baseViewport = firstPage.getViewport({ scale: 1 });
+        naturalWidth = baseViewport.width;
+        naturalHeight = baseViewport.height;
+
+        // Render scale: minimum 2x or devicePixelRatio for crisp architectural linework
+        const renderScale = Math.max(2, window.devicePixelRatio || 2);
+
+        const pageElements = [];
+
+        for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
+          loaderTextEl.textContent = `Loading booklet... ${pageNum} / ${totalPages}`;
+          loaderProgressEl.style.width = `${Math.round((pageNum / totalPages) * 100)}%`;
+
+          const page = await pdfDoc.getPage(pageNum);
+          const viewport = page.getViewport({ scale: renderScale });
+
+          const pageDiv = document.createElement('div');
+          pageDiv.className = 'page-item';
+          // Mark first and last pages as covers with hard density for realistic booklet feel
+          if (pageNum === 1 || pageNum === totalPages) {
+            pageDiv.setAttribute('data-density', 'hard');
+          }
+
+          const canvas = document.createElement('canvas');
+          const context = canvas.getContext('2d', { alpha: false });
+          canvas.width = Math.floor(viewport.width);
+          canvas.height = Math.floor(viewport.height);
+
+          await page.render({
+            canvasContext: context,
+            viewport: viewport
+          }).promise;
+
+          pageDiv.appendChild(canvas);
+          pageElements.push(pageDiv);
+        }
+
+        // Compute responsive dimensions matching the exact PDF aspect ratio
+        const dims = calculateBookDimensions();
+
+        // Append all rendered pages to the flipbook container
+        pageElements.forEach((el) => flipbookEl.appendChild(el));
+
+        // Initialize StPageFlip with showCover: true
+        pageFlip = new St.PageFlip(flipbookEl, {
+          width: dims.width,
+          height: dims.height,
+          size: 'fixed',
+          minWidth: 180,
+          maxWidth: 2400,
+          minHeight: 150,
+          maxHeight: 2400,
+          showCover: true,
+          usePortrait: dims.usePortrait,
+          drawShadow: true,
+          maxShadowOpacity: 0.45,
+          flippingTime: 850,
+          mobileScrollSupport: false,
+          swipeDistance: 30,
+          clickEventForward: false,
+          useMouseEvents: true,
+          showPageCorners: true
+        });
+
+        pageFlip.loadFromHTML(document.querySelectorAll('#flipbook .page-item'));
+
+        pageFlip.on('flip', (e) => {
+          updateIndicator(e.data);
+        });
+
+        pageFlip.on('changeOrientation', () => {
+          updateIndicator(pageFlip.getCurrentPageIndex());
+        });
+
+        // Reveal the booklet and navigation bar
+        loaderEl.classList.add('hidden');
+        loaderEl.classList.remove('flex');
+        bookWrapper.classList.add('ready');
+        navBar.classList.add('visible');
+        updateIndicator(0);
+      } catch (err) {
+        console.error('Failed to load PDF:', err);
+        loaderEl.classList.add('hidden');
+        loaderEl.classList.remove('flex');
+        fallbackUI.classList.remove('hidden');
+        fallbackUI.classList.add('flex');
+      }
+    }
+
+    /**
+     * Navigation controls
+     */
+    btnPrev.addEventListener('click', () => {
+      if (pageFlip) pageFlip.flipPrev();
+    });
+
+    btnNext.addEventListener('click', () => {
+      if (pageFlip) pageFlip.flipNext();
+    });
+
+    // Keyboard navigation (Left / Right arrow keys)
+    window.addEventListener('keydown', (e) => {
+      if (!pageFlip) return;
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        pageFlip.flipNext();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        pageFlip.flipPrev();
+      }
+    });
+
+    // Fullscreen toggle
+    btnFullscreen.addEventListener('click', () => {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      } else {
+        document.exitFullscreen().catch(() => {});
+      }
+    });
+
+    document.addEventListener('fullscreenchange', () => {
+      const isFs = Boolean(document.fullscreenElement);
+      iconFsEnter.classList.toggle('hidden', isFs);
+      iconFsExit.classList.toggle('hidden', !isFs);
+      handleResize();
+    });
+
+    // Smooth resize handling preserving exact aspect ratio
+    let resizeTimer = null;
+    function handleResize() {
+      if (!pageFlip || !naturalWidth || !naturalHeight) return;
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {
+        const dims = calculateBookDimensions();
+        const currentPage = pageFlip.getCurrentPageIndex();
+        pageFlip.updateFromHtml(document.querySelectorAll('#flipbook .page-item'));
+        pageFlip.updateState();
+        pageFlip.turnToPage(currentPage);
+        updateIndicator(currentPage);
+      }, 150);
+    }
+    window.addEventListener('resize', handleResize);
+
+    // Local PDF fallback: file picker & drag-and-drop
+    function handleLocalFile(file) {
+      if (!file || file.type !== 'application/pdf') return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const typedArray = new Uint8Array(e.target.result);
+        loadAndRenderPDF(typedArray);
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    fileInput.addEventListener('change', (e) => {
+      if (e.target.files && e.target.files[0]) {
+        handleLocalFile(e.target.files[0]);
+      }
+    });
+
+    dropzone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropzone.classList.add('dragover');
+    });
+
+    dropzone.addEventListener('dragleave', () => {
+      dropzone.classList.remove('dragover');
+    });
+
+    dropzone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropzone.classList.remove('dragover');
+      if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+        handleLocalFile(e.dataTransfer.files[0]);
+      }
+    });
+
+    // Automatically attempt to load the relative PDF on GitHub Pages
+    window.addEventListener('DOMContentLoaded', () => {
+      loadAndRenderPDF(DEFAULT_PDF_PATH);
+    });
+  </script>
+</body>
+</html>
